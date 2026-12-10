@@ -127,7 +127,10 @@ ORS_API_KEY = os.getenv("ORS_API_KEY", "")
 
 ORS_BASE_URL = os.getenv(
     "ORS_BASE_URL",
-    "https://api.openrouteservice.org",
+    "https://api.height.org",
+)
+ROUTING_TIMEOUT_SECONDS = float(
+    os.getenv("ROUTING_TIMEOUT_SECONDS", "15")
 )
 
 VEHICLE_RANGE_MILES = int(

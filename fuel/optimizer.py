@@ -1,173 +1,176 @@
+from math import isfinite
 
 from routing.exceptions import FuelOptimizationError
 
 
 class FuelOptimizer:
-    """Minimize fuel costs along a fixed driving route."""
+    """Minimize fuel purchase costs along a fixed driving route."""
 
-    # Tolerance for floating-point comparisons.
     EPSILON = 1e-7
 
     def optimize(
         self,
-        distance_miles,
-        stations,
-        mpg=10,
-        max_range_miles=500,
-        initial_fuel_gallons=50,
-    ):
-        """Calculate cost-effective fuel stops and purchase quantities."""
+        distance_miles: float,
+        stations: list[dict],
+        mpg: float = 10,
+        max_range_miles: float = 500,
+        initial_fuel_gallons: float = 50,
+    ) -> dict:
+        if not isfinite(distance_miles) or distance_miles < 0:
+            raise FuelOptimizationError("Invalid route distance.")
 
-       
+        if (
+            not isfinite(mpg)
+            or not isfinite(max_range_miles)
+            or mpg <= 0
+            or max_range_miles <= 0
+        ):
+            raise FuelOptimizationError("Invalid vehicle configuration.")
 
-        # Validate vehicle configuration.
-        if mpg <= 0 or max_range_miles <= 0:
-            raise FuelOptimizationError(
-                "Invalid vehicle configuration."
-            )
-        
-        #Calculate maximum fuel tank capacity
         capacity = max_range_miles / mpg
-        
-        # Ensure the initial fuel level is within tank capacity.
-        if not 0 <= initial_fuel_gallons <= capacity:
-            raise FuelOptimizationError(
-                "Invalid initial fuel level."
+
+        if (
+            not isfinite(capacity)
+            or not isfinite(initial_fuel_gallons)
+            or not 0 <= initial_fuel_gallons <= capacity
+        ):
+            raise FuelOptimizationError("Invalid initial fuel level.")
+
+        fuel = initial_fuel_gallons
+        position = 0.0
+        total_cost = 0.0
+        total_purchased = 0.0
+        stops = []
+
+        total_consumption = distance_miles / mpg
+
+        if total_consumption <= fuel + self.EPSILON:
+            return self._build_result(
+                stops=[],
+                consumed=total_consumption,
+                purchased=0.0,
+                cost=0.0,
+                remaining=max(0.0, fuel - total_consumption),
             )
 
-        # Exclude invalid stations and sort candidates by their
-        # position along the route, followed by fuel price.
         stations = sorted(
-            [
+            (
                 station
                 for station in stations
                 if (
-                    0 <= station["distance_miles"]
-                    < distance_miles
+                    isfinite(station["distance_miles"])
+                    and isfinite(station["price_per_gallon"])
+                    and 0 <= station["distance_miles"] < distance_miles
                     and station["price_per_gallon"] > 0
                 )
-            ],
+            ),
             key=lambda station: (
                 station["distance_miles"],
                 station["price_per_gallon"],
             ),
         )
 
-        # Initialize vehicle state and optimization results.
-        fuel = initial_fuel_gallons
-        position = 0.0
-        total_cost = 0.0
-        stops = []
+        cheaper_stations = self._next_cheaper_stations(stations)
 
         for index, station in enumerate(stations):
-            station_position = station["distance_miles"]
-
-            remaining_trip = (
-                distance_miles - position
-            )
-
-            # Stop searching if the remaining fuel is sufficient
-            # to reach the destination.
-            if (remaining_trip / mpg <= fuel + self.EPSILON):
+            if (distance_miles - position) / mpg <= fuel + self.EPSILON:
                 break
 
-            # Calculate fuel required to reach the current station.
-            travel = station_position - position
-            required_fuel = travel / mpg
+            station_position = station["distance_miles"]
+            required_fuel = (station_position - position) / mpg
 
-            # Reject routes with unreachable fuel stations.
             if required_fuel > fuel + self.EPSILON:
                 raise FuelOptimizationError(
                     "No reachable fuel station was found."
                 )
-            
-            # Update vehicle position and remaining fuel.
-            fuel = max(0, fuel - required_fuel)
+
+            fuel = max(0.0, fuel - required_fuel)
             position = station_position
 
             arrival_fuel = fuel
-            price = station["price_per_gallon"]
+            price = float(station["price_per_gallon"])
 
+            target_fuel = min(
+                capacity,
+                (distance_miles - position) / mpg,
+            )
 
-            # Default strategy: purchase enough fuel to reach
-            # the destination or maximize the vehicle's range.
+            cheaper_index = cheaper_stations[index]
 
-            target_fuel = min(capacity,(distance_miles - position) / mpg)
+            if cheaper_index is not None:
+                gap = (
+                    stations[cheaper_index]["distance_miles"] - position
+                )
 
-            # Search for a cheaper station within the maximum range.
-            for next_station in stations[index + 1:]:
-                gap = (next_station["distance_miles"] - position)
+                if gap <= max_range_miles:
+                    target_fuel = min(capacity, gap / mpg)
 
-                # Stations beyond the maximum range are unreachable.
-                if gap > max_range_miles:
-                    break
+            gallons = max(0.0, target_fuel - fuel)
 
-                # If a cheaper station exists, purchase only
-                # enough fuel to reach that station.
-                if (next_station["price_per_gallon"] < price):
-                    target_fuel = gap / mpg
-                    break
-
-            # Purchase only the additional fuel required.
-            gallons = max(0.0,target_fuel - fuel)
-
-            # Skip stations where no refueling is necessary.
             if gallons <= self.EPSILON:
                 continue
 
-            # Calculate refueling cost and update vehicle fuel.
             cost = gallons * price
 
             fuel += gallons
             total_cost += cost
+            total_purchased += gallons
 
-            # Record the selected station and refueling details.
             stops.append({
                 **station,
-                "arrival_fuel_gallons": round(
-                    arrival_fuel, 4
-                ),
-                "departure_fuel_gallons": round(
-                    fuel, 4
-                ),
-                "gallons_purchased": round(
-                    gallons, 4
-                ),
+                "arrival_fuel_gallons": round(arrival_fuel, 4),
+                "departure_fuel_gallons": round(fuel, 4),
+                "gallons_purchased": round(gallons, 4),
                 "cost": round(cost, 2),
             })
 
-        # Calculate fuel required for the final route segment.
-        final_leg = distance_miles - position
-        required_fuel = final_leg / mpg
+        required_fuel = (distance_miles - position) / mpg
 
-        # Ensure the destination is reachable with remaining fuel.
         if required_fuel > fuel + self.EPSILON:
             raise FuelOptimizationError(
                 "The destination cannot be reached "
                 "with the available fuel stations."
             )
 
-        fuel = max(0, fuel - required_fuel)
+        return self._build_result(
+            stops=stops,
+            consumed=total_consumption,
+            purchased=total_purchased,
+            cost=total_cost,
+            remaining=max(0.0, fuel - required_fuel),
+        )
 
-        # Return the fuel plan and aggregated trip statistics.
+    @staticmethod
+    def _next_cheaper_stations(stations: list[dict]) -> list[int | None]:
+        """Find the next strictly cheaper station in linear time."""
+
+        result = [None] * len(stations)
+        stack = []
+
+        for index, station in enumerate(stations):
+            price = station["price_per_gallon"]
+
+            while stack and stations[stack[-1]]["price_per_gallon"] > price:
+                result[stack.pop()] = index
+
+            stack.append(index)
+
+        return result
+
+    @staticmethod
+    def _build_result(
+        stops: list[dict],
+        consumed: float,
+        purchased: float,
+        cost: float,
+        remaining: float,
+    ) -> dict:
         return {
             "fuel_stops": stops,
             "total_stops": len(stops),
-            "total_fuel_consumed_gallons": round(
-                distance_miles / mpg, 4
-            ),
-            "total_gallons_purchased": round(
-                sum(
-                    stop["gallons_purchased"]
-                    for stop in stops
-                ),
-                4,
-            ),
-            "total_fuel_cost": round(
-                total_cost, 2
-            ),
-            "remaining_fuel_gallons": round(
-                fuel, 4
-            ),
+            "total_fuel_consumed_gallons": round(consumed, 4),
+            "total_gallons_purchased": round(purchased, 4),
+            "total_fuel_cost": round(cost, 2),
+            "remaining_fuel_gallons": round(remaining, 4),
             "currency": "USD",
         }

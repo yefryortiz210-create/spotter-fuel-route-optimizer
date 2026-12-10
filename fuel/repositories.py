@@ -1,28 +1,30 @@
+from math import isfinite
 
 from django.contrib.gis.measure import D
+from django.db.models import QuerySet
 
 from fuel.models import FuelStation
+from routing.services.geometry import RouteGeometry
 
 
 class FuelStationRepository:
-    """Handle spatial queries and fuel station data retrieval."""
+    """Retrieve fuel stations for route optimization."""
+
     def find_near_route(
         self,
-        route_geometry,
-        corridor_miles=2,
-    ):
-        """Retrieve valid fuel stations within a given route corridor."""
+        route_geometry: RouteGeometry,
+        corridor_miles: float = 2.0,
+    ) -> QuerySet[FuelStation]:
+        if not isfinite(corridor_miles) or corridor_miles <= 0:
+            raise ValueError("Route corridor must be a positive distance.")
+
         return FuelStation.objects.filter(
             location__dwithin=(
                 route_geometry.line,
                 D(mi=corridor_miles),
             ),
-
-            # Exclude stations with invalid or zero fuel prices.
             price_per_gallon__gt=0,
         ).only(
-            
-            # Retrieve only the fields required for fuel optimization.
             "external_id",
             "name",
             "address",

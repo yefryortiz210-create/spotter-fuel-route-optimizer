@@ -1,0 +1,14 @@
+Django==6.1.4
+djangorestframework
+drf-spectacular
+psycopg[binary]
+django-redis
+httpx
+shapely
+pyproj
+pandas
+python-dotenv
+pytest
+pytest-django
+pytest-cov
+ruff

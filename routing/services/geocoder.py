@@ -1,7 +1,9 @@
 import hashlib
+import logging
+import math
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from django.core.cache import cache
 
@@ -9,56 +11,60 @@ from routing.exceptions import (
     LocationNotFoundError,
     RoutingProviderError,
 )
+from routing.services.client import ORSClient
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class Location:
-    """Immutable representation of a geocoded location."""
+    """Geocoded location with immutable coordinates."""
+
     label: str
     longitude: float
     latitude: float
     country: str
 
     @property
-    def coordinates(self):
-        """Return coordinates in GeoJSON order."""
+    def coordinates(self) -> list[float]:
+        # GeoJSON uses longitude before latitude.
         return [self.longitude, self.latitude]
 
 
 class GeocodingService:
-    """Resolve addresses into geographic coordinates."""
+    """Resolve and cache geographic locations within the USA."""
+
     CACHE_TTL = 60 * 60 * 24 * 7
 
-    def __init__(self, client):
+    def __init__(self, client: ORSClient) -> None:
         self.client = client
 
     @staticmethod
-    def normalize_address(address):
-        """Remote Unnecesssary spaces and normalizes capitalization"""
-        return " ".join(address.strip().casefold().split())
+    def normalize_address(address: str) -> str:
+        return " ".join(address.casefold().split())
 
-    def get_cache_key(self, address):
-        """Generate a consistent cache key using SHA-256"""
+    def get_cache_key(self, address: str) -> str:
         normalized = self.normalize_address(address)
-
-        digest = hashlib.sha256(
-            normalized.encode("utf-8")
-        ).hexdigest()
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
         return f"geocode:v1:usa:{digest}"
 
-    def geocode(self, address):
-        """Converts an address into geographic corordinates."""
-        if not address or not address.strip():
-            raise LocationNotFoundError(
-                "Location cannot be empty."
-            )
+    def geocode(self, address: str) -> Location:
+        if not isinstance(address, str) or not address.strip():
+            raise LocationNotFoundError("Location cannot be empty.")
 
+        address = address.strip()
         cache_key = self.get_cache_key(address)
+
         cached = cache.get(cache_key)
 
         if cached is not None:
-            return Location(**cached)
+            try:
+                return Location(**cached)
+            except (TypeError, ValueError):
+                logger.warning("Invalid cached geocoding result.")
+                cache.delete(cache_key)
 
         data = self.client.get(
             "/pelias/v1/search",
@@ -69,8 +75,23 @@ class GeocodingService:
             },
         )
 
+        location = self._parse_location(data, address)
+
+        cache.set(
+            cache_key,
+            asdict(location),
+            timeout=self.CACHE_TTL,
+        )
+
+        return location
+
+    @staticmethod
+    def _parse_location(data: dict, address: str) -> Location:
         try:
             features = data["features"]
+
+            if not isinstance(features, list):
+                raise RoutingProviderError("Invalid geocoding response.")
 
             if not features:
                 raise LocationNotFoundError(
@@ -80,9 +101,10 @@ class GeocodingService:
             feature = features[0]
             properties = feature["properties"]
 
-            longitude, latitude = (
-                feature["geometry"]["coordinates"]
-            )
+            longitude, latitude = feature["geometry"]["coordinates"]
+
+            longitude = float(longitude)
+            latitude = float(latitude)
 
             country = properties.get("country_a")
 
@@ -91,47 +113,45 @@ class GeocodingService:
                     "Location must be within the USA."
                 )
 
-            location = Location(
-                label=properties.get("label", address),
-                longitude=float(longitude),
-                latitude=float(latitude),
-                country="USA",
-            )
-
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise RoutingProviderError(
                 "Invalid geocoding response."
             ) from exc
 
-        cache.set(
-            cache_key,
-            {
-                "label": location.label,
-                "longitude": location.longitude,
-                "latitude": location.latitude,
-                "country": location.country,
-            },
-            timeout=self.CACHE_TTL,
+        if (
+            not math.isfinite(longitude)
+            or not math.isfinite(latitude)
+            or not -180 <= longitude <= 180
+            or not -90 <= latitude <= 90
+        ):
+            raise RoutingProviderError(
+                "Invalid coordinates returned by geocoding provider."
+            )
+
+        return Location(
+            label=properties.get("label") or address,
+            longitude=longitude,
+            latitude=latitude,
+            country="USA",
         )
 
-        return location
+    def geocode_pair(
+        self,
+        start: str,
+        finish: str,
+    ) -> tuple[Location, Location]:
 
-    def geocode_pair(self, start, finish):
-        """Convert start and Finish addresses into geographic coordinates."""
-        if (self.normalize_address(start) == self.normalize_address(finish)):
+        for address in (start, finish):
+            if not isinstance(address, str) or not address.strip():
+                raise LocationNotFoundError("Location cannot be empty.")
+
+        if self.normalize_address(start) == self.normalize_address(finish):
             location = self.geocode(start)
             return location, location
 
+        # Resolve both addresses concurrently to reduce network latency.
         with ThreadPoolExecutor(max_workers=2) as executor:
-            start_future = executor.submit(
-                self.geocode, start
-            )
+            start_future = executor.submit(self.geocode, start)
+            finish_future = executor.submit(self.geocode, finish)
 
-            finish_future = executor.submit(
-                self.geocode, finish
-            )
-
-            return (
-                start_future.result(),
-                finish_future.result(),
-            )
+            return start_future.result(), finish_future.result()

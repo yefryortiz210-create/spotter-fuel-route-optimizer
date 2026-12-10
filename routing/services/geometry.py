@@ -1,5 +1,5 @@
-
-from math import hypot
+from itertools import accumulate
+from math import hypot, isfinite
 
 from django.contrib.gis.geos import LineString
 from pyproj import Geod, Transformer
@@ -8,122 +8,107 @@ from routing.services.router import METERS_PER_MILE
 
 
 class RouteGeometry:
-    """Handle spatial calculations and fuel station positioning."""
-    def __init__(self, geometry, distance_meters):
+    """Spatial calculations for positioning fuel stations along a route."""
+
+    def __init__(self, geometry: dict, distance_meters: float) -> None:
         self.coordinates = geometry["coordinates"]
         self.distance_meters = distance_meters
 
-        # Convert GeoJSON coordinates into a PostGIS-compatible geometry.
-        self.line = LineString(
-            self.coordinates,
-            srid=4326,
-        )
-        # Use the WGS84 ellipsoid for geodesic distance calculations.
+        if len(self.coordinates) < 2:
+            raise ValueError("Route must contain at least two coordinates.")
+
+        if not isfinite(distance_meters) or distance_meters < 0:
+            raise ValueError("Invalid route distance.")
+
+        self.line = LineString(self.coordinates, srid=4326)
         self.geod = Geod(ellps="WGS84")
 
-        # Track cumulative distance from the beginning of the route.
-        self.cumulative_distances = [0.0]
-
-        # Calculate the geographic distance between consecutive points.
-        for start, finish in zip(self.coordinates,self.coordinates[1:]):
-            _, _, distance = self.geod.inv(
-                start[0],
-                start[1],
-                finish[0],
-                finish[1],
-            )
-
-            self.cumulative_distances.append(
-                self.cumulative_distances[-1] + distance
-            )
-
-        # Store the total calculated geometry length.
-        self.geometry_length = (
-            self.cumulative_distances[-1]
+        self.longitudes, self.latitudes = map(
+            list, zip(*self.coordinates)
         )
 
-    def locate_station(self, longitude, latitude):
-        """Estimate a station's position along and distance from the route."""
+        _, _, distances = self.geod.inv(
+            self.longitudes[:-1],
+            self.latitudes[:-1],
+            self.longitudes[1:],
+            self.latitudes[1:],
+        )
 
-        # Create a local azimuthal equidistant projection centered
-        # on the fuel station to perform distance calculations in meters.
+        self.segment_distances = distances
+        self.cumulative_distances = [0.0, *accumulate(distances)]
+        self.geometry_length = self.cumulative_distances[-1]
+
+        # Account for differences between geometry length and road distance.
+        self.distance_scale = (
+            distance_meters / self.geometry_length
+            if self.geometry_length > 0
+            else 0.0
+        )
+
+    def locate_station(
+        self,
+        longitude: float,
+        latitude: float,
+    ) -> dict[str, float]:
+
+        if not (
+            isfinite(longitude)
+            and isfinite(latitude)
+            and -180 <= longitude <= 180
+            and -90 <= latitude <= 90
+        ):
+            raise ValueError("Invalid fuel station coordinates.")
+
+        # Center the projection on the station to measure distances in meters.
         transformer = Transformer.from_crs(
             "EPSG:4326",
             (
-                f"+proj=aeqd "
-                f"+lat_0={latitude} "
+                f"+proj=aeqd +lat_0={latitude} "
                 f"+lon_0={longitude} "
                 "+datum=WGS84 +units=m +no_defs"
             ),
             always_xy=True,
         )
 
-        # Transform geographic coordinates into planar coordinates.
         xs, ys = transformer.transform(
-            [point[0] for point in self.coordinates],
-            [point[1] for point in self.coordinates],
+            self.longitudes,
+            self.latitudes,
+            errcheck=True,
         )
 
-        # Track the closest route segment and its cumulative position.
         best_distance = float("inf")
         best_position = 0.0
 
-        # Search each route segment for the nearest point to the station.
         for index in range(len(xs) - 1):
             ax, ay = xs[index], ys[index]
             bx, by = xs[index + 1], ys[index + 1]
 
-            # Calculate the segment direction vector.
             dx = bx - ax
             dy = by - ay
 
-            
             length_squared = dx * dx + dy * dy
 
-            # Handle zero-length segments to avoid division by zero.
             if length_squared == 0:
                 fraction = 0.0
             else:
-                # Project the station onto the segment and clamp
-                # the result to remain within its endpoints.
-                fraction = max(
-                    0.0,
-                    min(1.0,-(ax * dx + ay * dy) / length_squared,),
-                )
-            
-            # Calculate the closest point on the current segment.
+                fraction = -(ax * dx + ay * dy) / length_squared
+                fraction = max(0.0, min(1.0, fraction))
+
             px = ax + fraction * dx
             py = ay + fraction * dy
 
-            # Calculate the straight-line distance from the station.
             distance = hypot(px, py)
 
-            # Update the result when a closer segment is found.
             if distance < best_distance:
                 best_distance = distance
-
-                segment_length = (
-                    self.cumulative_distances[index + 1] - self.cumulative_distances[index]
-                )
-
-                # Estimate the station's cumulative position
-                # along the driving route.
-
                 best_position = (
-                    self.cumulative_distances[index] + fraction * segment_length
+                    self.cumulative_distances[index]
+                    + fraction * self.segment_distances[index]
                 )
 
-        # Scale the estimated position to match the routing
-        # provider's reported total driving distance.
-        if self.geometry_length:
-            best_position *= (
-                self.distance_meters / self.geometry_length
-            )
-        
-        # Return distance measurements in miles for fuel optimization.
         return {
             "distance_along_route_miles": (
-                best_position / METERS_PER_MILE
+                best_position * self.distance_scale / METERS_PER_MILE
             ),
             "distance_from_route_miles": (
                 best_distance / METERS_PER_MILE

@@ -1,0 +1,38 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spotter | Fuel Route Optimizer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="{% static 'css/styles.css' %}">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script defer src="{% static 'js/map.js' %}"></script>
+</head>
+<body>
+  <header class="header"><div class="brand"><span class="logo">S</span><div><strong>spotter<span class="accent">.</span></strong><small>FUEL ROUTE OPTIMIZER</small></div></div><span class="header-note">Route intelligence / US coverage</span></header>
+  <main>
+    <aside class="sidebar">
+      <p class="eyebrow">TRIP PLANNING</p><h1>Plan your route.</h1><p class="muted">Find cost-effective fuel stops along your journey.</p>
+      <form id="route-form" data-url="{% url 'routing:optimize-route' %}">
+        {% csrf_token %}
+        <label for="start">Starting location</label><input id="start" name="start" placeholder="City, state or address" value="Chicago, IL" required maxlength="500">
+        <label for="finish">Destination</label><input id="finish" name="finish" placeholder="City, state or address" value="Dallas, TX" required maxlength="500">
+        <div class="vehicle"><div><small>MAX RANGE</small><b>500 mi</b></div><div><small>EFFICIENCY</small><b>10 mpg</b></div><div><small>TANK</small><b>50 gal</b></div></div>
+        <label for="initial-fuel">Starting fuel (gallons)</label><input id="initial-fuel" type="number" min="0" max="50" step="0.1" value="50" required>
+        <button id="submit" type="submit">Optimize route <span aria-hidden="true">→</span></button>
+        <p id="status" role="status" aria-live="polite">Enter two US locations to get started.</p>
+      </form>
+      <section class="stops-section"><div class="section-heading"><h2>Fuel stops</h2><span id="stop-count" class="count">—</span></div><div id="stops"><p class="muted">Your recommended stops will appear here.</p></div></section>
+      <p class="footnote">Prices are from the supplied dataset, not live quotes. Initial fuel is excluded from purchase cost.</p>
+    </aside>
+    <section class="workspace" aria-label="Route results">
+      <div class="workspace-heading"><div><p class="eyebrow">ROUTE OVERVIEW</p><h2 id="route-title">United States</h2></div><span class="map-tag">Driving route</span></div>
+      <div class="metrics"><div><small>DISTANCE</small><strong id="distance">—</strong></div><div><small>DRIVING TIME</small><strong id="duration">—</strong></div><div><small>FUEL REQUIRED</small><strong id="consumed">—</strong></div><div class="cost"><small>REFUELING COST</small><strong id="cost">—</strong></div></div>
+      <div class="map-shell"><div id="map" aria-label="Interactive route map"></div><div class="legend"><span><i class="start"></i>Start</span><span><i class="fuel"></i>Fuel stop</span><span><i class="finish"></i>Destination</span></div></div>
+      <div class="map-footer"><span id="metadata">Route data supplied by openrouteservice.</span><span id="assumption">Station detours are not included in route estimates.</span></div>
+    </section>
+  </main>
+</body>
+</html>

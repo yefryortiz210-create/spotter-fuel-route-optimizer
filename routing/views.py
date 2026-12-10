@@ -3,6 +3,7 @@ import logging
 
 from django.core.cache import cache
 from django.db import connection
+from django.views.generic import TemplateView
 
 from rest_framework import status
 from rest_framework.response import Response
@@ -169,3 +170,7 @@ class OptimizeRouteView(BaseRoutingView):
             result,
             status=status.HTTP_200_OK,
         )
+
+class HomeView(TemplateView):
+    """Render the route planning interface."""
+    template_name = "index.html"

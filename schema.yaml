@@ -1,0 +1,648 @@
+openapi: 3.0.3
+info:
+  title: Spotter Fuel Route Optimizer API
+  version: 1.0.0
+  description: Route planning and fuel cost optimization across the United States.
+    Find cost-effective refueling stops based on vehicle range, fuel consumption,
+    and station prices.
+paths:
+  /api/v1/fuel-stations/:
+    get:
+      operationId: v1_fuel_stations_list
+      description: Retrieve fuel stations sorted by fuel price.
+      summary: List fuel stations
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: state
+        schema:
+          type: string
+        description: Two-letter US state abbreviation.
+      tags:
+      - Fuel Stations
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedFuelStationList'
+          description: ''
+  /api/v1/geocode/:
+    get:
+      operationId: v1_geocode_retrieve
+      description: Convert a US address into geographic coordinates.
+      summary: Resolve a US address
+      parameters:
+      - in: query
+        name: address
+        schema:
+          type: string
+          maxLength: 500
+          minLength: 1
+        required: true
+      tags:
+      - Geocoding
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeocodeResponse'
+          description: ''
+        '400':
+          description: Invalid request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+  /api/v1/health/:
+    get:
+      operationId: v1_health_retrieve
+      description: Verify database connectivity and cache availability.
+      summary: Check application health
+      tags:
+      - System
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+          description: ''
+  /api/v1/routes/:
+    post:
+      operationId: v1_routes_create
+      description: Return driving distance, duration and GeoJSON geometry.
+      summary: Calculate a driving route
+      tags:
+      - Routing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteRequest'
+            examples:
+              ChicagoToDallas:
+                value:
+                  start: Chicago, IL
+                  finish: Dallas, TX
+                summary: Chicago to Dallas
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RouteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RouteRequest'
+        required: true
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteResponse'
+          description: ''
+        '400':
+          description: Invalid request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+  /api/v1/routes/optimize/:
+    post:
+      operationId: v1_routes_optimize_create
+      description: Calculate cost-effective fuel stops along a driving route. The
+        vehicle has a maximum range of 500 miles and consumes one gallon per 10 miles.
+        Actual station driving detours are not included.
+      summary: Optimize route fuel costs
+      tags:
+      - Optimization
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OptimizeRouteRequest'
+            examples:
+              FuelOptimizationRequest:
+                value:
+                  start: Chicago, IL
+                  finish: Dallas, TX
+                  mpg: 10
+                  max_range_miles: 500
+                  initial_fuel_gallons: 50
+                  corridor_miles: 2
+                summary: Fuel optimization request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OptimizeRouteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OptimizeRouteRequest'
+        required: true
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OptimizeRouteResponse'
+          description: ''
+        '400':
+          description: Invalid vehicle or route input
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: ''
+components:
+  schemas:
+    ErrorDetail:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+      required:
+      - code
+      - message
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+      required:
+      - error
+    FuelPlan:
+      type: object
+      properties:
+        fuel_stops:
+          type: array
+          items:
+            $ref: '#/components/schemas/FuelStop'
+        total_stops:
+          type: integer
+        total_fuel_consumed_gallons:
+          type: number
+          format: double
+        total_gallons_purchased:
+          type: number
+          format: double
+        total_fuel_cost:
+          type: number
+          format: double
+        remaining_fuel_gallons:
+          type: number
+          format: double
+        currency:
+          type: string
+      required:
+      - currency
+      - fuel_stops
+      - remaining_fuel_gallons
+      - total_fuel_consumed_gallons
+      - total_fuel_cost
+      - total_gallons_purchased
+      - total_stops
+    FuelStation:
+      type: object
+      description: Serialize fuel station records for API responses.
+      properties:
+        external_id:
+          type: string
+          maxLength: 100
+        name:
+          type: string
+          maxLength: 255
+        address:
+          type: string
+          maxLength: 500
+        city:
+          type: string
+          maxLength: 100
+        state:
+          type: string
+          maxLength: 2
+        coordinates:
+          type: array
+          items:
+            type: number
+            format: double
+          readOnly: true
+        price_per_gallon:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,4}(?:\.\d{0,4})?$
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - address
+      - city
+      - coordinates
+      - external_id
+      - name
+      - price_per_gallon
+      - state
+      - updated_at
+    FuelStop:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        state:
+          type: string
+        coordinates:
+          type: array
+          items:
+            type: number
+            format: double
+        price_per_gallon:
+          type: number
+          format: double
+        distance_miles:
+          type: number
+          format: double
+        distance_from_route_miles:
+          type: number
+          format: double
+        arrival_fuel_gallons:
+          type: number
+          format: double
+        departure_fuel_gallons:
+          type: number
+          format: double
+        gallons_purchased:
+          type: number
+          format: double
+        cost:
+          type: number
+          format: double
+      required:
+      - address
+      - arrival_fuel_gallons
+      - city
+      - coordinates
+      - cost
+      - departure_fuel_gallons
+      - distance_from_route_miles
+      - distance_miles
+      - gallons_purchased
+      - id
+      - name
+      - price_per_gallon
+      - state
+    GeocodeResponse:
+      type: object
+      properties:
+        label:
+          type: string
+        coordinates:
+          type: array
+          items:
+            type: number
+            format: double
+        longitude:
+          type: number
+          format: double
+        latitude:
+          type: number
+          format: double
+        country:
+          type: string
+      required:
+      - coordinates
+      - country
+      - label
+      - latitude
+      - longitude
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        services:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+      - services
+      - status
+    LocationResponse:
+      type: object
+      properties:
+        label:
+          type: string
+        coordinates:
+          type: array
+          items:
+            type: number
+            format: double
+      required:
+      - coordinates
+      - label
+    Metadata:
+      type: object
+      properties:
+        external_api_calls:
+          type: integer
+        execution_time_ms:
+          type: number
+          format: double
+      required:
+      - execution_time_ms
+      - external_api_calls
+    Optimization:
+      type: object
+      properties:
+        candidate_stations:
+          type: integer
+        strategy:
+          type: string
+        corridor_miles:
+          type: number
+          format: double
+        includes_driving_detours:
+          type: boolean
+      required:
+      - candidate_stations
+      - corridor_miles
+      - includes_driving_detours
+      - strategy
+    OptimizeRouteRequest:
+      type: object
+      properties:
+        start:
+          type: string
+          maxLength: 500
+        finish:
+          type: string
+          maxLength: 500
+        mpg:
+          type: number
+          format: double
+          maximum: 10
+          minimum: 10
+          default: 10.0
+        max_range_miles:
+          type: number
+          format: double
+          maximum: 500
+          minimum: 500
+          default: 500.0
+        initial_fuel_gallons:
+          type: number
+          format: double
+          maximum: 50
+          minimum: 0
+          default: 50.0
+        corridor_miles:
+          type: number
+          format: double
+          maximum: 10
+          minimum: 0.1
+          default: 2.0
+      required:
+      - finish
+      - start
+    OptimizeRouteResponse:
+      type: object
+      properties:
+        start:
+          $ref: '#/components/schemas/LocationResponse'
+        finish:
+          $ref: '#/components/schemas/LocationResponse'
+        distance_miles:
+          type: number
+          format: double
+        duration_hours:
+          type: number
+          format: double
+        distance_meters:
+          type: number
+          format: double
+        duration_seconds:
+          type: number
+          format: double
+        route_geometry: {}
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        vehicle:
+          $ref: '#/components/schemas/Vehicle'
+        fuel_plan:
+          $ref: '#/components/schemas/FuelPlan'
+        optimization:
+          $ref: '#/components/schemas/Optimization'
+      required:
+      - distance_meters
+      - distance_miles
+      - duration_hours
+      - duration_seconds
+      - finish
+      - fuel_plan
+      - metadata
+      - optimization
+      - route_geometry
+      - start
+      - vehicle
+    PaginatedFuelStationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/FuelStation'
+    RouteRequest:
+      type: object
+      properties:
+        start:
+          type: string
+          maxLength: 500
+        finish:
+          type: string
+          maxLength: 500
+      required:
+      - finish
+      - start
+    RouteResponse:
+      type: object
+      properties:
+        start:
+          $ref: '#/components/schemas/LocationResponse'
+        finish:
+          $ref: '#/components/schemas/LocationResponse'
+        distance_miles:
+          type: number
+          format: double
+        duration_hours:
+          type: number
+          format: double
+        distance_meters:
+          type: number
+          format: double
+        duration_seconds:
+          type: number
+          format: double
+        route_geometry: {}
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+      required:
+      - distance_meters
+      - distance_miles
+      - duration_hours
+      - duration_seconds
+      - finish
+      - metadata
+      - route_geometry
+      - start
+    Vehicle:
+      type: object
+      properties:
+        mpg:
+          type: number
+          format: double
+        max_range_miles:
+          type: number
+          format: double
+        tank_capacity_gallons:
+          type: number
+          format: double
+        initial_fuel_gallons:
+          type: number
+          format: double
+      required:
+      - initial_fuel_gallons
+      - max_range_miles
+      - mpg
+      - tank_capacity_gallons
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sessionid

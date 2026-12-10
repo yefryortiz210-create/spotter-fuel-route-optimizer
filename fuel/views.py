@@ -4,8 +4,23 @@ from rest_framework.generics import ListAPIView
 from rest_framework.pagination import PageNumberPagination
 
 from fuel.models import FuelStation
+from drf_spectacular.utils import (
+    extend_schema,
+    extend_schema_view,
+    OpenApiParameter,
+    extend_schema_field,
+)
 
-
+from routing.serializer import (
+    GeocodeRequestSerializer,
+    RouteRequestSerializer,
+    OptimizeRouteRequestSerializer,
+    GeocodeResponseSerializer,
+    RouteResponseSerializer,
+    OptimizeRouteResponseSerializer,
+    HealthResponseSerializer,
+    ErrorResponseSerializer,
+)
 class FuelStationSerializer(
     serializers.ModelSerializer
 ):
@@ -29,6 +44,9 @@ class FuelStationSerializer(
             "updated_at",
         ]
 
+    @extend_schema_field(
+    serializers.ListField(child=serializers.FloatField())
+    )
     def get_coordinates(self, instance):
         """Return station coordinates in GeoJSON order."""
         return [
@@ -50,6 +68,21 @@ class FuelStationPagination(PageNumberPagination):
     max_page_size = 200
 
 
+@extend_schema_view(
+    get=extend_schema(
+        tags=["Fuel Stations"],
+        summary="List fuel stations",
+        description="Retrieve fuel stations sorted by fuel price.",
+        parameters=[
+            OpenApiParameter(
+                name="state",
+                type=str,
+                description="Two-letter US state abbreviation.",
+                required=False,
+            ),
+        ],
+    )
+)
 class FuelStationListView(ListAPIView):
     """Provide a read-only API for browsing fuel stations."""
 

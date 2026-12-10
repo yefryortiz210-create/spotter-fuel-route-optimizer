@@ -18,15 +18,17 @@ class FuelOptimizer:
     ):
         """Calculate cost-effective fuel stops and purchase quantities."""
 
-        #Calculate maximum fuel tank capacity
-        capacity = max_range_miles / mpg
+       
 
         # Validate vehicle configuration.
         if mpg <= 0 or max_range_miles <= 0:
             raise FuelOptimizationError(
                 "Invalid vehicle configuration."
             )
-
+        
+        #Calculate maximum fuel tank capacity
+        capacity = max_range_miles / mpg
+        
         # Ensure the initial fuel level is within tank capacity.
         if not 0 <= initial_fuel_gallons <= capacity:
             raise FuelOptimizationError(

@@ -64,6 +64,27 @@ INSTALLED_APPS = [
     "fuel",
 ]
 
+
+REST_FRAMEWORK = {
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Spotter Fuel Route Optimizer API",
+    "DESCRIPTION": (
+        "Route planning and fuel cost optimization across the United States. "
+        "Find cost-effective refueling stops based on vehicle range, "
+        "fuel consumption, and station prices."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SWAGGER_UI_SETTINGS": {
+        "deepLinking": True,
+        "displayRequestDuration": True,
+    },
+}
+
+
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',

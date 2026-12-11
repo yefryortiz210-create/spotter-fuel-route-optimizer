@@ -1,4 +1,4 @@
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-trixie
 
 # Python runtime configuration
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -9,13 +9,13 @@ ENV PIP_NO_CACHE_DIR=1
 WORKDIR /app
 
 # Install native geospatial dependencies
-RUN apt-get update && apt-get install -y \
-    binutils \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gdal-bin \
     libgdal-dev \
     libgeos-dev \
     libproj-dev \
     libpq-dev \
+    gcc \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies

@@ -11,16 +11,6 @@ from drf_spectacular.utils import (
     extend_schema_field,
 )
 
-from routing.serializer import (
-    GeocodeRequestSerializer,
-    RouteRequestSerializer,
-    OptimizeRouteRequestSerializer,
-    GeocodeResponseSerializer,
-    RouteResponseSerializer,
-    OptimizeRouteResponseSerializer,
-    HealthResponseSerializer,
-    ErrorResponseSerializer,
-)
 class FuelStationSerializer(
     serializers.ModelSerializer
 ):

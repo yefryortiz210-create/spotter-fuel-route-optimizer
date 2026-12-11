@@ -1,16 +1,21 @@
-
 import logging
+from uuid import uuid4
 
 from django.core.cache import cache
 from django.db import connection
 from django.views.generic import TemplateView
+
+from drf_spectacular.utils import (
+    extend_schema,
+    OpenApiExample,
+    OpenApiResponse,
+)
 
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from routing.exceptions import RoutingError
-
 from routing.serializer import (
     GeocodeRequestSerializer,
     RouteRequestSerializer,
@@ -21,41 +26,38 @@ from routing.serializer import (
     HealthResponseSerializer,
     ErrorResponseSerializer,
 )
-
 from routing.services.client import ORSClient
 from routing.services.geocoder import GeocodingService
 from routing.services.planner import RoutePlanner
 
-from drf_spectacular.utils import (
-    extend_schema,
-    OpenApiExample,
-    OpenApiResponse,
-)
 
 logger = logging.getLogger(__name__)
 
 
 class BaseRoutingView(APIView):
-    """Provide centralized error handling for routing endpoints."""
+    """Handle routing errors consistently across API endpoints."""
+
     def handle_exception(self, exc):
-        # Convert domain-specific exceptions into consistent API responses.
-        if isinstance(exc, RoutingError):
-            logger.warning(
-                "Routing error: %s",
-                exc.code,
-            )
+        if not isinstance(exc, RoutingError):
+            return super().handle_exception(exc)
 
-            return Response(
-                {
-                    "error": {
-                        "code": exc.code,
-                        "message": str(exc),
-                    }
-                },
-                status=exc.status_code,
-            )
+        logger.log(
+            logging.ERROR if exc.status_code >= 500 else logging.WARNING,
+            "Routing error: code=%s, status=%s",
+            exc.code,
+            exc.status_code,
+        )
 
-        return super().handle_exception(exc)
+        return Response(
+            {
+                "error": {
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+            },
+            status=exc.status_code,
+        )
+
 
 @extend_schema(
     tags=["System"],
@@ -67,45 +69,19 @@ class BaseRoutingView(APIView):
     },
 )
 class HealthView(APIView):
-    """Monitor the availability of database and cache services."""
+    """Check database and cache availability."""
+
     def get(self, request):
         checks = {
-            "database": "unavailable",
-            "cache": "unavailable",
+            "database": self._check_database(),
+            "cache": self._check_cache(),
         }
 
-        # Verify database connectivity using a lightweight query.
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT 1")
-                cursor.fetchone()
-
-            checks["database"] = "healthy"
-
-        except Exception:
-            logger.exception("Database health check failed")
-
-        # Verify that the cache supports both read and write operations.
-        try:
-            cache.set("health_check", "ok", timeout=10)
-
-            if cache.get("health_check") == "ok":
-                checks["cache"] = "healthy"
-
-        except Exception:
-            logger.exception("Cache health check failed")
-
-        # Consider the application healthy only if all checks pass.
-        healthy = all(
-            value == "healthy"
-            for value in checks.values()
-        )
+        healthy = all(value == "healthy" for value in checks.values())
 
         return Response(
             {
-                "status": (
-                    "healthy" if healthy else "unhealthy"
-                ),
+                "status": "healthy" if healthy else "unhealthy",
                 "services": checks,
             },
             status=(
@@ -114,6 +90,36 @@ class HealthView(APIView):
                 else status.HTTP_503_SERVICE_UNAVAILABLE
             ),
         )
+
+    @staticmethod
+    def _check_database() -> str:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                result = cursor.fetchone()
+
+            return "healthy" if result == (1,) else "unavailable"
+
+        except Exception:
+            logger.exception("Database health check failed.")
+            return "unavailable"
+
+    @staticmethod
+    def _check_cache() -> str:
+        # A unique key prevents concurrent health checks from interfering.
+        key = f"health_check:{uuid4().hex}"
+
+        try:
+            cache.set(key, "ok", timeout=10)
+            healthy = cache.get(key) == "ok"
+            cache.delete(key)
+
+            return "healthy" if healthy else "unavailable"
+
+        except Exception:
+            logger.exception("Cache health check failed.")
+            return "unavailable"
+
 
 @extend_schema(
     tags=["Geocoding"],
@@ -130,20 +136,14 @@ class HealthView(APIView):
     },
 )
 class GeocodeView(BaseRoutingView):
-    """Resolve a US address into geographic coordinates."""
-    def get(self, request):
-        # Validate the incoming address parameter.
-        serializer = GeocodeRequestSerializer(
-            data=request.query_params,
-        )
+    """Resolve an address into geographic coordinates."""
 
+    def get(self, request):
+        serializer = GeocodeRequestSerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
 
-        # Resolve the address and automatically close the HTTP client.
         with ORSClient() as client:
-            geocoder = GeocodingService(client)
-
-            location = geocoder.geocode(
+            location = GeocodingService(client).geocode(
                 serializer.validated_data["address"]
             )
 
@@ -182,25 +182,14 @@ class GeocodeView(BaseRoutingView):
 )
 class RouteView(BaseRoutingView):
     """Calculate a driving route between two locations."""
-    def post(self, request):
-        # Validate the starting location and destination.
-        serializer = RouteRequestSerializer(
-            data=request.data,
-        )
 
+    def post(self, request):
+        serializer = RouteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Delegate route planning to the business logic layer.
-        planner = RoutePlanner()
+        result = RoutePlanner().plan(**serializer.validated_data)
 
-        result = planner.plan(
-            **serializer.validated_data
-        )
-
-        return Response(
-            result,
-            status=status.HTTP_200_OK,
-        )
+        return Response(result, status=status.HTTP_200_OK)
 
 
 @extend_schema(
@@ -239,27 +228,18 @@ class RouteView(BaseRoutingView):
 )
 class OptimizeRouteView(BaseRoutingView):
     """Calculate a driving route with cost-effective fuel stops."""
-    def post(self, request):
-        # Validate route inputs and vehicle configuration.
-        serializer = OptimizeRouteRequestSerializer(
-            data=request.data,
-        )
 
+    def post(self, request):
+        serializer = OptimizeRouteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Enable fuel optimization during route planning.
-        planner = RoutePlanner()
-
-        result = planner.plan(
+        result = RoutePlanner().plan(
             optimize=True,
             **serializer.validated_data,
         )
 
-        return Response(
-            result,
-            status=status.HTTP_200_OK,
-        )
+        return Response(result, status=status.HTTP_200_OK)
+
 
 class HomeView(TemplateView):
-    """Render the route planning interface."""
     template_name = "index.html"

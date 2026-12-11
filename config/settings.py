@@ -85,6 +85,7 @@ REST_FRAMEWORK = {
         "anon": os.getenv("API_ANON_RATE", "120/min"),
         "user": os.getenv("API_USER_RATE", "300/min"),
     },
+    "NUM_PROXIES": 0,
 }
 
 SPECTACULAR_SETTINGS = {
@@ -104,13 +105,15 @@ SPECTACULAR_SETTINGS = {
 
 
 MIDDLEWARE = [
-    'django.middleware.security.SecurityMiddleware',
-    'django.contrib.sessions.middleware.SessionMiddleware',
-    'django.middleware.common.CommonMiddleware',
-    'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'django.contrib.messages.middleware.MessageMiddleware',
-    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "django.middleware.gzip.GZipMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -159,6 +162,9 @@ CACHES = {
             "CLIENT_CLASS": "django_redis.client.DefaultClient",
             "SOCKET_CONNECT_TIMEOUT": 3,
             "SOCKET_TIMEOUT": 3,
+            "CONNECTION_POOL_KWARGS": {
+                "max_connections": 50,
+            },
         },
         "KEY_PREFIX": "spotter",
         "TIMEOUT": 3600,
@@ -187,6 +193,10 @@ ROUTE_CORRIDOR_METERS = float(
 
 ROUTING_TIMEOUT_SECONDS = float(
     os.getenv("ROUTING_TIMEOUT_SECONDS", "10")
+)
+
+ROUTE_CANDIDATE_CACHE_TTL = int(
+    os.getenv("ROUTE_CANDIDATE_CACHE_TTL", "300")
 )
 
 # Password validation
@@ -243,6 +253,11 @@ LOGGING = {
             "level": "WARNING",
             "propagate": False,
         },
+        "django.db.backends": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
     },
 }
 
@@ -295,6 +310,17 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [
     BASE_DIR / "static",
 ]
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": (
+            "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        ),
+    },
+}
 
 
 # Email

@@ -1,4 +1,9 @@
 import logging
+import hashlib
+import json
+
+from django.conf import settings
+from django.core.cache import cache
 
 from math import isfinite
 from time import perf_counter
@@ -11,7 +16,8 @@ from routing.services.client import ORSClient
 from routing.services.geocoder import GeocodingService
 from routing.services.geometry import RouteGeometry
 from routing.services.router import DrivingRoute, RoutingService
-
+from redis.exceptions import LockError
+from routing.exceptions import RoutingProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +26,43 @@ class RoutePlanner:
     """Coordinate route planning and fuel optimization."""
 
     STATION_CHUNK_SIZE = 1000
+
+    @staticmethod
+    def _candidate_cache_key(route, corridor_miles):
+        payload = {
+            "geometry": route.geometry,
+            "distance": route.distance_meters,
+            "corridor": corridor_miles,
+        }
+
+        serialized = json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+        digest = hashlib.sha256(
+            serialized.encode("utf-8")
+        ).hexdigest()
+
+        return f"route-candidates:v1:{digest}"
+
+
+    @staticmethod
+    def _build_station(station, position):
+        return {
+            "id": station.external_id,
+            "name": station.name,
+            "address": station.address,
+            "city": station.city,
+            "state": station.state,
+            "coordinates": position["coordinates"],
+            "price_per_gallon": float(station.price_per_gallon),
+            "distance_miles": position["distance_along_route_miles"],
+            "distance_from_route_miles": (
+                position["distance_from_route_miles"]
+            ),
+        }
 
     def plan(
         self,
@@ -165,48 +208,146 @@ class RoutePlanner:
         }
 
     def _collect_stations(
+            self,
+            route: DrivingRoute,
+            corridor_miles: float,
+        ) -> list[dict]:
+        cache_key = self._candidate_cache_key(
+            route,
+            corridor_miles,
+        )
+
+        if cache.get(cache_key) is not None:
+            return self._collect_stations_cached(
+                route,
+                corridor_miles,
+            )
+
+        # Prevent concurrent requests from rebuilding the same cache.
+        lock = cache.lock(
+            f"{cache_key}:lock",
+            timeout=30,
+            blocking_timeout=5,
+        )
+
+        try:
+            with lock:
+                return self._collect_stations_cached(
+                    route,
+                    corridor_miles,
+                )
+        except LockError as exc:
+            raise RoutingProviderError(
+                "Route processing is temporarily busy. Please retry."
+            ) from exc
+    
+    def _collect_stations_cached(
         self,
         route: DrivingRoute,
         corridor_miles: float,
     ) -> list[dict]:
+
+        started_at = perf_counter()
+        repository = FuelStationRepository()
+
+        cache_key = self._candidate_cache_key(
+            route,
+            corridor_miles,
+        )
+
+        cached = cache.get(cache_key)
+
+        if cached is not None:
+            records = {
+                station.external_id: station
+                for station in repository.find_by_ids(cached.keys())
+            }
+
+            # Rebuild the cache if a known station was removed or relocated.
+            valid = all(
+                station_id in records
+                and [
+                    records[station_id].location.x,
+                    records[station_id].location.y,
+                ] == position["coordinates"]
+                for station_id, position in cached.items()
+            )
+
+            if valid:
+                stations = [
+                    self._build_station(
+                        records[station_id],
+                        position,
+                    )
+                    for station_id, position in cached.items()
+                    if records[station_id].price_per_gallon > 0
+                ]
+
+                logger.debug(
+                    "Candidate cache hit: stations=%d, elapsed=%.2f ms",
+                    len(stations),
+                    (perf_counter() - started_at) * 1000,
+                )
+
+                return stations
+
         geometry = RouteGeometry(
             route.geometry,
             route.distance_meters,
         )
 
-        candidates = FuelStationRepository().find_near_route(
-            geometry,
-            corridor_miles,
+        candidates = list(
+            repository.find_near_route(
+                geometry,
+                corridor_miles,
+            ).iterator(chunk_size=self.STATION_CHUNK_SIZE)
         )
 
+        coordinates = [
+            (station.location.x, station.location.y)
+            for station in candidates
+        ]
+
+        positions = geometry.locate_stations(coordinates)
+
         stations = []
+        cached_positions = {}
 
-        for station in candidates.iterator(
-            chunk_size=self.STATION_CHUNK_SIZE
+        for station, coordinate, position in zip(
+            candidates,
+            coordinates,
+            positions,
         ):
-            longitude, latitude = station.location.coords
-
-            position = geometry.locate_station(
-                longitude,
-                latitude,
-            )
-
             if position["distance_from_route_miles"] > corridor_miles:
                 continue
 
-            stations.append({
-                "id": station.external_id,
-                "name": station.name,
-                "address": station.address,
-                "city": station.city,
-                "state": station.state,
-                "coordinates": [longitude, latitude],
-                "price_per_gallon": float(station.price_per_gallon),
-                "distance_miles": position["distance_along_route_miles"],
+            candidate = {
+                "coordinates": list(coordinate),
+                "distance_along_route_miles": (
+                    position["distance_along_route_miles"]
+                ),
                 "distance_from_route_miles": (
                     position["distance_from_route_miles"]
                 ),
-            })
+            }
+
+            cached_positions[station.external_id] = candidate
+
+            stations.append(
+                self._build_station(station, candidate)
+            )
+
+        cache.set(
+            cache_key,
+            cached_positions,
+            timeout=settings.ROUTE_CANDIDATE_CACHE_TTL,
+        )
+
+        logger.debug(
+            "Candidate cache miss: stations=%d, elapsed=%.2f ms",
+            len(stations),
+            (perf_counter() - started_at) * 1000,
+        )
 
         return stations
 

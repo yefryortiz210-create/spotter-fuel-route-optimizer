@@ -1,12 +1,14 @@
 
 import csv
 import time
-
+import math 
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from django.contrib.gis.geos import Point
 from django.core.management.base import BaseCommand, CommandError
+from dotenv import parser
+from httpx import options
 
 from fuel.models import FuelStation
 from routing.exceptions import (
@@ -28,7 +30,7 @@ US_STATES = frozenset("""
 """.split())
 
 PRICE_PRECISION = Decimal("0.0001")
-
+MIN_GEOCODING_CONFIDENCE = 0.8
 
 class Command(BaseCommand):
     help = "Import fuel station locations and prices from a CSV file."
@@ -39,13 +41,25 @@ class Command(BaseCommand):
         parser.add_argument("--states", nargs="+")
         parser.add_argument("--delay", type=float, default=1.5)
         parser.add_argument("--refresh", action="store_true")
+        parser.add_argument("--regeocode", action="store_true")
+        parser.add_argument("--station-id", nargs="+")
 
     def handle(self, *args, **options):
         csv_path = options["csv_path"]
         limit = options["limit"]
         delay = options["delay"]
-        refresh = options["refresh"]
-        states = {s.strip().upper() for s in options["states"] or []}
+        regeocode = options["regeocode"]
+        refresh = options["refresh"] or regeocode
+
+        states = {
+            state.strip().upper()
+            for state in options["states"] or []
+        }
+
+        station_ids = {
+            station_id.strip()
+            for station_id in options["station_id"] or []
+        }
 
         if not csv_path.is_file():
             raise CommandError(f"File not found: {csv_path}")
@@ -53,19 +67,29 @@ class Command(BaseCommand):
         if limit is not None and limit <= 0:
             raise CommandError("Limit must be positive.")
 
-        if delay < 0:
-            raise CommandError("Delay cannot be negative.")
+        if not math.isfinite(delay) or delay < 0:
+            raise CommandError("Delay must be a finite, non-negative number.")
 
         if states - US_STATES:
             raise CommandError("Invalid US state abbreviation.")
 
         stations = self.load_stations(csv_path, states)
 
-        # Existing records also serve as checkpoints for interrupted imports.
+        if station_ids:
+            stations = [
+                station for station in stations
+                if station["external_id"] in station_ids
+            ]
+
+            if not stations:
+                raise CommandError("No matching station IDs found in CSV.")
+
+        # Existing records act as checkpoints for interrupted imports.
         if not refresh:
             existing_ids = set(
                 FuelStation.objects.values_list("external_id", flat=True)
             )
+
             stations = [
                 station for station in stations
                 if station["external_id"] not in existing_ids
@@ -90,15 +114,20 @@ class Command(BaseCommand):
                 request_count = client.request_count
 
                 try:
-                    is_created = self.save_station(station, geocoder)
+                    is_created = self.save_station(
+                        station,
+                        geocoder,
+                        regeocode=regeocode,
+                    )
 
                     created += int(is_created)
                     updated += int(not is_created)
 
                 except RoutingRateLimitError:
-                    # Keep completed records and resume after the quota resets.
                     paused = True
-                    self.stderr.write("Geocoding rate limit reached.")
+                    self.stderr.write(
+                        "Geocoding rate limit reached. Import paused."
+                    )
                     break
 
                 except RoutingConfigurationError as exc:
@@ -110,8 +139,10 @@ class Command(BaseCommand):
                     RoutingTimeoutError,
                 ) as exc:
                     failed += 1
+
                     self.stderr.write(
-                        f"Station {station['external_id']}: {exc}"
+                        f"Station {station['external_id']} "
+                        f"({station['city']}, {station['state']}): {exc}"
                     )
 
                 if index % 25 == 0 or index == len(stations):
@@ -119,8 +150,10 @@ class Command(BaseCommand):
                         f"Processed {index}/{len(stations)} stations."
                     )
 
-                # Cached geocoding results do not consume provider quota.
-                if client.request_count > request_count:
+                if (
+                    client.request_count > request_count
+                    and index < len(stations)
+                ):
                     time.sleep(delay)
 
             self.stdout.write(f"API requests: {client.request_count}")
@@ -130,8 +163,8 @@ class Command(BaseCommand):
             f"Failed: {failed}, Total: {FuelStation.objects.count()}"
         )
 
-        if paused:
-            self.stdout.write(self.style.WARNING(f"Import paused. {message}"))
+        if paused or failed:
+            self.stdout.write(self.style.WARNING(message))
         else:
             self.stdout.write(self.style.SUCCESS(message))
 
@@ -203,10 +236,8 @@ class Command(BaseCommand):
         return list(stations.values())
 
     @staticmethod
-    def resolve_location(station, existing, geocoder):
-        """Reuse coordinates unless the station address has changed."""
-
-        if existing and all(
+    def resolve_location(station, existing, geocoder, regeocode=False):
+        if not regeocode and existing and all(
             getattr(existing, field) == station[field]
             for field in ("address", "city", "state")
         ):
@@ -217,20 +248,95 @@ class Command(BaseCommand):
             f"{station['state']}, USA"
         )
 
-        location = geocoder.geocode(address)
-
-        return Point(
-            location.longitude,
-            location.latitude,
-            srid=4326,
+        # Station imports require stricter matching than trip geocoding.
+        data = geocoder.client.get(
+            "/pelias/v1/search",
+            params={
+                "text": address,
+                "boundary.country": "USA",
+                "layers": "address,venue",
+                "size": 5,
+            },
         )
 
-    def save_station(self, station, geocoder):
+        features = data.get("features", [])
+
+        if not isinstance(features, list):
+            raise RoutingProviderError("Invalid geocoding response.")
+
+        for feature in features:
+            try:
+                properties = feature["properties"]
+
+                country = properties.get("country_a", "")
+                state = properties.get("region_a", "")
+                layer = properties.get("layer", "")
+
+                confidence = float(properties.get("confidence", 0))
+
+                expected_city = geocoder.normalize_address(station["city"])
+
+                returned_cities = {
+                    geocoder.normalize_address(value)
+                    for value in (
+                        properties.get("locality"),
+                        properties.get("localadmin"),
+                        properties.get("borough"),
+                    )
+                    if isinstance(value, str) and value.strip()
+                }
+
+                if country not in ("USA", "US"):
+                    continue
+
+                if state != station["state"]:
+                    continue
+
+                if expected_city not in returned_cities:
+                    continue
+
+                if layer not in ("address", "venue"):
+                    continue
+
+                if (
+                    not math.isfinite(confidence)
+                    or confidence < MIN_GEOCODING_CONFIDENCE
+                ):
+                    continue
+
+                longitude, latitude = feature["geometry"]["coordinates"]
+
+                longitude = float(longitude)
+                latitude = float(latitude)
+
+                if not (
+                    math.isfinite(longitude)
+                    and math.isfinite(latitude)
+                    and -180 <= longitude <= 180
+                    and -90 <= latitude <= 90
+                ):
+                    continue
+
+                return Point(longitude, latitude, srid=4326)
+
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+
+        raise LocationNotFoundError(
+            f"No reliable address match found for {address}."
+        )
+
+    def save_station(self, station, geocoder, regeocode=False):
         existing = FuelStation.objects.filter(
             external_id=station["external_id"]
         ).first()
 
-        location = self.resolve_location(station, existing, geocoder)
+        location = self.resolve_location(
+            station,
+            existing,
+            geocoder,
+            regeocode=regeocode,
+        )
 
         defaults = {
             key: value

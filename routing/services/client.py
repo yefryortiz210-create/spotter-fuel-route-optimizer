@@ -19,9 +19,28 @@ logger = logging.getLogger(__name__)
 
 
 class ORSClient:
-    """HTTP client for openrouteservice."""
+    """HTTP client for openrouteservice with lazy initialization."""
 
     def __init__(self) -> None:
+        self._client = None
+        self._request_count = 0
+        self._lock = Lock()
+
+    @property
+    def client(self) -> httpx.Client:
+        with self._lock:
+            if self._client is None:
+                self._client = self._create_client()
+
+            return self._client
+
+    @property
+    def request_count(self) -> int:
+        with self._lock:
+            return self._request_count
+
+    @staticmethod
+    def _create_client() -> httpx.Client:
         api_key = (settings.ORS_API_KEY or "").strip()
 
         if not api_key:
@@ -29,7 +48,7 @@ class ORSClient:
                 "ORS API key is not configured."
             )
 
-        self.client = httpx.Client(
+        return httpx.Client(
             base_url=settings.ORS_BASE_URL.rstrip("/"),
             headers={
                 "Authorization": api_key,
@@ -46,28 +65,22 @@ class ORSClient:
             follow_redirects=False,
         )
 
-        self._request_count = 0
-        self._lock = Lock()
-
-    @property
-    def request_count(self) -> int:
-        with self._lock:
-            return self._request_count
-
     def request(self, method: str, path: str, **kwargs: Any) -> dict:
         if not path.startswith("/") or path.startswith("//"):
             raise RoutingConfigurationError(
                 "Invalid routing provider path."
             )
 
-        # Geocoding requests can run concurrently.
-        with self._lock:
-            self._request_count += 1
-
         started_at = perf_counter()
 
         try:
-            response = self.client.request(method, path, **kwargs)
+            client = self.client
+
+            # Geocoding requests may share this client across threads.
+            with self._lock:
+                self._request_count += 1
+
+            response = client.request(method, path, **kwargs)
 
             self._handle_response(response, path)
 
@@ -113,9 +126,12 @@ class ORSClient:
     def _handle_response(response: httpx.Response, path: str) -> None:
         status = response.status_code
 
-        if status == 429:
+        if status == 429 or (
+            status == 403
+            and "quota exceeded" in response.text.lower()
+        ):
             raise RoutingRateLimitError(
-                "Routing provider rate limit exceeded."
+                "Routing provider quota or rate limit exceeded."
             )
 
         if status in (401, 403):
@@ -139,7 +155,10 @@ class ORSClient:
         return self.request("POST", path, **kwargs)
 
     def close(self) -> None:
-        self.client.close()
+        with self._lock:
+            if self._client is not None:
+                self._client.close()
+                self._client = None
 
     def __enter__(self) -> "ORSClient":
         return self

@@ -100,6 +100,41 @@ class RouteGeometry:
 
         return position
 
+    def locate_stations(self,coordinates: list[tuple[float, float]],) -> list[dict[str, float]]:
+        if not coordinates:
+            return []
+
+        keys = []
+
+        for longitude, latitude in coordinates:
+            if not (
+                isfinite(longitude)
+                and isfinite(latitude)
+                and -180 <= longitude <= 180
+                and -90 <= latitude <= 90
+            ):
+                raise ValueError("Invalid fuel station coordinates.")
+
+            keys.append(
+                self._get_station_cache_key(longitude, latitude)
+            )
+
+        positions = cache.get_many(keys)
+        missing = {}
+
+        # Calculate only positions that are not already cached.
+        for key, (longitude, latitude) in zip(keys, coordinates):
+            if key not in positions:
+                position = self._calculate_position(longitude, latitude)
+
+                positions[key] = position
+                missing[key] = position
+
+        if missing:
+            cache.set_many(missing, timeout=self.CACHE_TTL)
+
+        return [positions[key] for key in keys]
+
     def _calculate_position(
         self,
         longitude: float,

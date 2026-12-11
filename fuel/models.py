@@ -2,6 +2,7 @@ from django.contrib.gis.db import models
 
 
 class FuelStation(models.Model):
+    """Represent a fuel station with its location and price information."""
     external_id = models.CharField(
         max_length=100,
         unique=True,

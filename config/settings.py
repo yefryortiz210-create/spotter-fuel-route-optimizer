@@ -26,20 +26,29 @@ load_dotenv(BASE_DIR / ".env")
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv(
-    "DJANGO_DEBUG", "False"
-).lower() == "true"
+DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() == "true"
 
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv(
-        "DJANGO_ALLOWED_HOSTS", "localhost"
+        "DJANGO_ALLOWED_HOSTS", "localhost, 127.0.0.1"
     ).split(",")
     if host.strip()
 ]
 
+# Enable HTTPS security settings only in an HTTPS deployment.
+HTTPS_ENABLED = os.getenv("DJANGO_HTTPS_ENABLED", "False").lower() == "true"
 
+SECURE_SSL_REDIRECT = HTTPS_ENABLED
+SESSION_COOKIE_SECURE = HTTPS_ENABLED
+CSRF_COOKIE_SECURE = HTTPS_ENABLED
+
+SECURE_HSTS_SECONDS = 31536000 if HTTPS_ENABLED else 0
+SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+
+SESSION_COOKIE_HTTPONLY = True
+X_FRAME_OPTIONS = "DENY"
 
 # Application definition
 
@@ -65,8 +74,17 @@ INSTALLED_APPS = [
 ]
 
 
+# Rest API
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.getenv("API_ANON_RATE", "120/min"),
+        "user": os.getenv("API_USER_RATE", "300/min"),
+    },
 }
 
 SPECTACULAR_SETTINGS = {
@@ -97,6 +115,8 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'config.urls'
 
+WSGI_APPLICATION = "config.wsgi.application"
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
@@ -112,12 +132,7 @@ TEMPLATES = [
     },
 ]
 
-WSGI_APPLICATION = 'config.wsgi.application'
-
-
 # Database
-# https://docs.djangoproject.com/en/6.1/ref/settings/#databases
-
 DATABASES = {
     "default": {
         "ENGINE": "django.contrib.gis.db.backends.postgis",
@@ -128,16 +143,20 @@ DATABASES = {
         "PORT": os.getenv("POSTGRES_PORT", "5432"),
         "CONN_MAX_AGE": 60,
         "CONN_HEALTH_CHECKS": True,
+        "OPTIONS": {
+            "connect_timeout": 5,
+        },
     }
 }
 
+# Redis cache
+# REST API
 CACHES = {
     "default": {
         "BACKEND": "django_redis.cache.RedisCache",
         "LOCATION": os.environ["REDIS_URL"],
         "OPTIONS": {
-            "CLIENT_CLASS":
-                "django_redis.client.DefaultClient",
+            "CLIENT_CLASS": "django_redis.client.DefaultClient",
             "SOCKET_CONNECT_TIMEOUT": 3,
             "SOCKET_TIMEOUT": 3,
         },
@@ -146,47 +165,111 @@ CACHES = {
     }
 }
 
-ORS_API_KEY = os.getenv("ORS_API_KEY", "")
+# Routing provider
+
+ORS_API_KEY = os.getenv("ORS_API_KEY", "").strip()
 
 ORS_BASE_URL = os.getenv(
     "ORS_BASE_URL",
-    "https://api.height.org",
-)
+    "https://api.heigit.org",
+).rstrip("/")
 ROUTING_TIMEOUT_SECONDS = float(
-    os.getenv("ROUTING_TIMEOUT_SECONDS", "15")
+    os.getenv("ROUTING_TIMEOUT_SECONDS", "10")
 )
 
-VEHICLE_RANGE_MILES = int(
-    os.getenv("VEHICLE_RANGE_MILES", "500")
-)
+# Vehicle and route configuration
+VEHICLE_RANGE_MILES = int(os.getenv("VEHICLE_RANGE_MILES", "500"))
+VEHICLE_MPG = int(os.getenv("VEHICLE_MPG", "10"))
 
-VEHICLE_MPG = int(
-    os.getenv("VEHICLE_MPG", "10")
-)
-
-ROUTE_CORRIDOR_METERS = int(
+ROUTE_CORRIDOR_METERS = float(
     os.getenv("ROUTE_CORRIDOR_METERS", "1609")
 )
 
-ROUTING_TIMEOUT_SECONDS = int(
+ROUTING_TIMEOUT_SECONDS = float(
     os.getenv("ROUTING_TIMEOUT_SECONDS", "10")
 )
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
+# Logging
+LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "INFO").upper()
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": (
+                "{asctime} | {levelname} | "
+                "{name} | {message}"
+            ),
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": LOG_LEVEL,
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "routing": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "fuel": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "httpx": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+        "httpcore": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+    },
+}
+
 AUTH_PASSWORD_VALIDATORS = [
     {
-        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "UserAttributeSimilarityValidator"
+        ),
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "MinimumLengthValidator"
+        ),
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "CommonPasswordValidator"
+        ),
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "NumericPasswordValidator"
+        ),
     },
 ]
 
@@ -207,6 +290,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 STATICFILES_DIRS = [
     BASE_DIR / "static",

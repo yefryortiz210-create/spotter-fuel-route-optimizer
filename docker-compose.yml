@@ -10,6 +10,7 @@ services:
       --workers 3
       --threads 4
       --timeout 30
+      --keep-alive 10
       --access-logfile -
       --error-logfile -
     env_file:

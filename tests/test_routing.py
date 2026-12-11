@@ -276,6 +276,19 @@ class ORSClientTests(SimpleTestCase):
         mock_client.return_value.close.assert_called_once()
 
     @patch("routing.services.client.httpx.Client")
+    def test_quota_exceeded(self, mock_client):
+        response = httpx.Response(
+            403,
+            json={"error": "Quota exceeded"},
+        )
+
+        with self.assertRaises(RoutingRateLimitError):
+            ORSClient._handle_response(
+                response,
+                "/pelias/v1/search",
+            )
+    
+    @patch("routing.services.client.httpx.Client")
     def test_rate_limit(self, mock_client):
         response = Mock(status_code=429)
         mock_client.return_value.request.return_value = response
@@ -286,7 +299,11 @@ class ORSClientTests(SimpleTestCase):
 
     @patch("routing.services.client.httpx.Client")
     def test_invalid_credentials(self, mock_client):
-        response = Mock(status_code=403)
+        response = Mock(
+            status_code=403,
+            text="Invalid API credentials",
+        )
+
         mock_client.return_value.request.return_value = response
 
         with ORSClient() as client:

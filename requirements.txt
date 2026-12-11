@@ -13,3 +13,4 @@ pytest-django
 pytest-cov
 ruff
 gunicorn
+whitenoise

@@ -5,7 +5,13 @@ services:
       dockerfile: Dockerfile
     container_name: spotter-web
     command: >
-      python manage.py runserver 0.0.0.0:8000
+      gunicorn config.wsgi:application
+      --bind 0.0.0.0:8000
+      --workers 3
+      --threads 4
+      --timeout 30
+      --access-logfile -
+      --error-logfile -
     env_file:
       - .env
     ports:

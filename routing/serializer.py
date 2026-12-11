@@ -1,50 +1,80 @@
 
+from math import isfinite
 from rest_framework import serializers
 
+
+VEHICLE_MPG = 10
+VEHICLE_MAX_RANGE = 500
+VEHICLE_TANK_CAPACITY = VEHICLE_MAX_RANGE / VEHICLE_MPG
+
+class AddressField(serializers.CharField):
+    """Normalize addresses before geocoding."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("max_length", 500)
+        kwargs.setdefault("trim_whitespace", True)
+        kwargs.setdefault("allow_blank", False)
+
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            raise serializers.ValidationError(
+                "Address must be a string."
+            )
+
+        address = super().to_internal_value(data)
+        return " ".join(address.split())
+
+class FiniteFloatField(serializers.FloatField):
+    """Reject non-finite numerical values."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, bool):
+            raise serializers.ValidationError(
+                "A numeric value is required."
+            )
+
+        value = super().to_internal_value(data)
+
+        if not isfinite(value):
+            raise serializers.ValidationError(
+                "Value must be a finite number."
+            )
+
+        return value
+    
+
 class GeocodeRequestSerializer(serializers.Serializer):
-    address = serializers.CharField(
-        max_length=500,
-        trim_whitespace=True,
-        allow_blank=False,
-    )
+    address = AddressField()
 
 
 class RouteRequestSerializer(serializers.Serializer):
-    start = serializers.CharField(
-        max_length=500,
-        trim_whitespace=True,
-        allow_blank=False,
-    )
+    start = AddressField()
 
-    finish = serializers.CharField(
-        max_length=500,
-        trim_whitespace=True,
-        allow_blank=False,
-    )
+    finish = AddressField()
 
 
-class OptimizeRouteRequestSerializer(
-    RouteRequestSerializer
-):
-    mpg = serializers.FloatField(
+class OptimizeRouteRequestSerializer(RouteRequestSerializer):
+    mpg = FiniteFloatField(
         default=10,
         min_value=10,
         max_value=10,
     )
 
-    max_range_miles = serializers.FloatField(
+    max_range_miles = FiniteFloatField(
         default=500,
         min_value=500,
         max_value=500,
     )
 
-    initial_fuel_gallons = serializers.FloatField(
+    initial_fuel_gallons = FiniteFloatField(
         default=50,
         min_value=0,
         max_value=50,
     )
 
-    corridor_miles = serializers.FloatField(
+    corridor_miles = FiniteFloatField(
         default=2,
         min_value=0.1,
         max_value=10,
@@ -54,7 +84,9 @@ class OptimizeRouteRequestSerializer(
 class LocationResponseSerializer(serializers.Serializer):
     label = serializers.CharField()
     coordinates = serializers.ListField(
-        child=serializers.FloatField()
+        child=serializers.FloatField(),
+        min_length=2,
+        max_length=2,
     )
 
 
@@ -72,10 +104,12 @@ class MetadataSerializer(serializers.Serializer):
 class RouteResponseSerializer(serializers.Serializer):
     start = LocationResponseSerializer()
     finish = LocationResponseSerializer()
+
     distance_miles = serializers.FloatField()
     duration_hours = serializers.FloatField()
     distance_meters = serializers.FloatField()
     duration_seconds = serializers.FloatField()
+
     route_geometry = serializers.JSONField()
     metadata = MetadataSerializer()
 
@@ -86,12 +120,17 @@ class FuelStopSerializer(serializers.Serializer):
     address = serializers.CharField()
     city = serializers.CharField()
     state = serializers.CharField()
+
     coordinates = serializers.ListField(
-        child=serializers.FloatField()
+        child=serializers.FloatField(),
+        min_length=2,
+        max_length=2,
     )
+
     price_per_gallon = serializers.FloatField()
     distance_miles = serializers.FloatField()
     distance_from_route_miles = serializers.FloatField()
+    
     arrival_fuel_gallons = serializers.FloatField()
     departure_fuel_gallons = serializers.FloatField()
     gallons_purchased = serializers.FloatField()

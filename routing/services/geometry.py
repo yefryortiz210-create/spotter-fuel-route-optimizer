@@ -1,7 +1,12 @@
+import hashlib
+import json
+
 from itertools import accumulate
 from math import hypot, isfinite
 
 from django.contrib.gis.geos import LineString
+from django.core.cache import cache
+
 from pyproj import Geod, Transformer
 
 from routing.services.router import METERS_PER_MILE
@@ -9,6 +14,8 @@ from routing.services.router import METERS_PER_MILE
 
 class RouteGeometry:
     """Spatial calculations for positioning fuel stations along a route."""
+
+    CACHE_TTL = 60 * 60 * 24
 
     def __init__(self, geometry: dict, distance_meters: float) -> None:
         self.coordinates = geometry["coordinates"]
@@ -38,11 +45,33 @@ class RouteGeometry:
         self.cumulative_distances = [0.0, *accumulate(distances)]
         self.geometry_length = self.cumulative_distances[-1]
 
-        # Account for differences between geometry length and road distance.
         self.distance_scale = (
             distance_meters / self.geometry_length
             if self.geometry_length > 0
             else 0.0
+        )
+
+        self.route_hash = self._get_route_hash()
+
+    def _get_route_hash(self) -> str:
+        payload = json.dumps(
+            {
+                "coordinates": self.coordinates,
+                "distance_meters": self.distance_meters,
+            },
+            separators=(",", ":"),
+        )
+
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _get_station_cache_key(
+        self,
+        longitude: float,
+        latitude: float,
+    ) -> str:
+        return (
+            f"station-position:v1:{self.route_hash}:"
+            f"{longitude}:{latitude}"
         )
 
     def locate_station(
@@ -59,7 +88,25 @@ class RouteGeometry:
         ):
             raise ValueError("Invalid fuel station coordinates.")
 
-        # Center the projection on the station to measure distances in meters.
+        cache_key = self._get_station_cache_key(longitude, latitude)
+        cached = cache.get(cache_key)
+
+        if cached is not None:
+            return cached
+
+        position = self._calculate_position(longitude, latitude)
+
+        cache.set(cache_key, position, timeout=self.CACHE_TTL)
+
+        return position
+
+    def _calculate_position(
+        self,
+        longitude: float,
+        latitude: float,
+    ) -> dict[str, float]:
+
+        # Center the projection on the station for local distance accuracy.
         transformer = Transformer.from_crs(
             "EPSG:4326",
             (
@@ -101,6 +148,7 @@ class RouteGeometry:
 
             if distance < best_distance:
                 best_distance = distance
+
                 best_position = (
                     self.cumulative_distances[index]
                     + fraction * self.segment_distances[index]

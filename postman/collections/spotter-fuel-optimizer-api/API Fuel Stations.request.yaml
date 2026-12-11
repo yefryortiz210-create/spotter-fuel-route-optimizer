@@ -1,0 +1,9 @@
+$kind: http-request
+description: ""
+url: http://localhost:8000/api/v1/fuel-stations/?page=1&page_size=5&state=NC
+method: GET
+queryParams:
+  page: "1"
+  page_size: "5"
+  state: NC
+order: 5000

@@ -1,0 +1,7 @@
+$kind: http-request
+description: ""
+url: http://localhost:8000/api/v1/geocode/?address=Dallas, TX
+method: GET
+queryParams:
+  address: Dallas, TX
+order: 2000

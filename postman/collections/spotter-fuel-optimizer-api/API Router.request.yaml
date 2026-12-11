@@ -1,0 +1,23 @@
+$kind: http-request
+description: ""
+url: http://localhost:8000/api/v1/routes/?=&=
+method: POST
+queryParams:
+  - key: ""
+    value: ""
+    disabled: false
+    description: ""
+  - key: ""
+    value: ""
+    disabled: false
+    description: ""
+body:
+  type: json
+  content: "{\r
+
+    \  \"start\": \"Chicago, IL\",\r
+
+    \  \"finish\": \"Dallas, TX\"\r
+
+    }"
+order: 3000

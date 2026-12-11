@@ -1,0 +1,23 @@
+$kind: http-request
+description: ""
+url: http://localhost:8000/api/v1/routes/optimize/
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"start\": \"Chicago, IL\",\r
+
+    \  \"finish\": \"Dallas, TX\",\r
+
+    \  \"mpg\": 10,\r
+
+    \  \"max_range_miles\": 500,\r
+
+    \  \"initial_fuel_gallons\": 40,\r
+
+    \  \"corridor_miles\": 2\r
+
+    }"
+examples: .resources/API Optimizer.resources/examples
+order: 4000
